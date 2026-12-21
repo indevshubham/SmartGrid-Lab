@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SmartGrid Lab</title><link rel="stylesheet" href="/styles.css"><script defer src="/app.js"></script></head>
+<body data-identity="demo"><section class="grid-cover" aria-labelledby="cover-title"><div class="grid-photo" aria-hidden="true"></div><div class="grid-cover-inner">
+<div class="cover-kicker">SMARTGRID LAB <span aria-hidden="true">/</span> BUILDING ENERGY</div>
+<h1 id="cover-title">Where does the<br class="wide-break"> extra energy go?</h1>
+<p>Compare your building’s electricity use with its normal pattern, hour by hour.</p>
+<a class="cover-link" href="#dashboard">Analyze your readings <span aria-hidden="true">↓</span></a>
+</div></section>
+<main id="dashboard"><header><div class="eyebrow">METER ANALYSIS</div><h2 class="study-title">Electricity use by meter</h2>
+<p>Unlock your workspace, upload a CSV, and see its analysis right here. No meter data is loaded by default.</p></header>
+<section class="panel" aria-labelledby="access-heading"><h2 id="access-heading">Company workspace</h2>
+<p id="demoHint">Enter the access key your administrator gave you. Uploads and analyses are saved privately in this workspace.</p>
+<form id="login"><label for="key">Company access key</label><input id="key" type="password" required autocomplete="off" spellcheck="false"><button type="submit">Unlock workspace</button></form>
+<p id="sso" hidden><a href="/auth/start">Sign in with your company account</a></p>
+<p id="workspace" role="status" aria-live="polite">Locked. No data loaded.</p><button id="signout" hidden>Sign out</button></section>
+<section id="savedPanel" class="panel" hidden><h2>Saved analyses</h2><p id="historyNotice"></p><label for="saved">Saved run</label><select id="saved"></select> <button id="load">Open</button> <button id="remove">Delete saved run</button></section>
+<section id="uploadPanel" class="panel" aria-labelledby="upload-heading" hidden><h2 id="upload-heading">Add meter readings</h2>
+<p>Use a UTF-8 CSV with <code>timestamp,meter,kwh</code> columns. Include at least 42 days per meter, up to 12 meters and 6 MB. Use ISO timestamps, ideally with an explicit timezone; time and charts are shown in UTC. Send hourly energy, not cumulative totals.</p>
+<form id="upload"><label for="csv">Meter CSV</label><input id="csv" type="file" accept=".csv,text/csv" required>
+<button type="submit" id="submit">Analyze readings</button><button type="button" id="clear" hidden>Clear session</button></form>
+<p id="notice" role="status" aria-live="polite">Nothing uploaded yet. A successful upload and its analysis are saved encrypted in your company workspace.</p>
+</section>
+<section id="report" hidden><div class="cards" aria-label="Analysis summary"><article><small>Meters analyzed</small><strong id="meters-count"></strong></article><article><small>Readings in file</small><strong id="row-count"></strong></article><article><small>Meter-weeks reviewed</small><strong id="review-count"></strong></article></div>
+<div class="panel"><h2>Measured vs expected</h2><p id="scope"></p><label>Meter <select id="meter"></select></label>
+<p class="legend">Solid: measured · Dashed: expected · Dot: flagged hour</p>
+<svg id="plot" viewBox="0 0 900 270" role="img" aria-label="Hourly measured and expected meter readings in kWh"></svg>
+<label for="hour">Inspect an hour</label><input id="hour" type="range" min="0" value="0"><output id="readout" for="hour" aria-live="polite"></output></div>
+<div class="panel"><h2>Periods to review</h2><p>Requires at least three consecutive flagged hours. Estimated excess is against the model, not proof of waste or savings.</p>
+<div class="scroll"><table><thead><tr><th>Start (UTC)</th><th>End (UTC)</th><th>Hours</th><th>Above expected (kWh)</th></tr></thead><tbody id="episodes"></tbody></table></div></div>
+</section>
+<footer>Local preview. This is a review tool, not a fault diagnosis or automatic control system.</footer></main></body></html>

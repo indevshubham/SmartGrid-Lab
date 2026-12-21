@@ -1,0 +1,5 @@
+numpy>=2.0,<3
+pandas>=2.2,<3
+scikit-learn>=1.6,<2
+cryptography>=50.0.0,<51
+PyJWT>=2.15.1,<3
