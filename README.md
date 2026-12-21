@@ -2,9 +2,15 @@
 
 A reproducible research project for detecting excess electricity consumption that is unusual for the building and time, rather than relying on a single peak-usage cutoff. This is an offline decision-support tool: no connection to building equipment or live grid control.
 
-## Company workspace
+## Live company workspace
 
-Run .venv/bin/python dashboard.py, then open http://127.0.0.1:8765/. Unlock with a company access key and upload hourly meter readings. Charts and alerts appear on the same page. No demo rows are loaded or exposed through this server. See docs/COMPANY-WORKSPACE.md for provisioning and access.
+[Open the SmartGrid dashboard](https://smartgrid-web-production.up.railway.app/#dashboard)
+
+The dashboard and backend run together on Railway. A provisioned workspace account is required to sign in and view uploads or analyses. This is a pilot: use synthetic data only.
+
+## Run the company workspace locally
+
+Run `./.venv/bin/python dashboard.py` from the project folder. Then open `http://127.0.0.1:8765/` on that same computer. The localhost address only works while the local server is running; it is not the hosted demo.
 
 ## Run the private research dashboard
 
