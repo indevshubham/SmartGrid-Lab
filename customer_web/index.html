@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SmartGrid Lab</title><link rel="stylesheet" href="/styles.css"><script defer src="/app.js"></script></head>
-<body data-identity="demo"><section class="grid-cover" aria-labelledby="cover-title"><div class="grid-photo" aria-hidden="true"></div><div class="grid-cover-inner">
+<body data-identity="demo" data-saas="off" data-beta="off"><section class="grid-cover" aria-labelledby="cover-title"><div class="grid-photo" aria-hidden="true"></div><div class="grid-cover-inner">
 <div class="cover-kicker">SMARTGRID LAB <span aria-hidden="true">/</span> BUILDING ENERGY</div>
 <h1 id="cover-title">Where does the<br class="wide-break"> extra energy go?</h1>
 <p>Compare your building’s electricity use with its normal pattern, hour by hour.</p>
@@ -13,11 +13,25 @@
 <p id="demoHint">Enter the access key your administrator gave you. Uploads and analyses are saved privately in this workspace.</p>
 <form id="login"><label for="key">Company access key</label><input id="key" type="password" required autocomplete="off" spellcheck="false"><button type="submit">Unlock workspace</button></form>
 <p id="sso" hidden><a href="/auth/start">Sign in with your company account</a></p>
-<p id="workspace" role="status" aria-live="polite">Locked. No data loaded.</p><button id="signout" hidden>Sign out</button></section>
-<section id="savedPanel" class="panel" hidden><h2>Saved analyses</h2><p id="historyNotice"></p><label for="saved">Saved run</label><select id="saved"></select> <button id="load">Open</button> <button id="remove">Delete saved run</button></section>
+<p id="betaNotice" hidden><strong>Public beta · synthetic sample only.</strong> Do not enter confidential company names, meter readings, or files. Sign-in uses ZITADEL and needs a verified email and MFA. Workspace membership uses your verified address; demo results are saved in your private workspace. Access and invite records are kept to manage membership and security. Independent security review is pending. <a href="https://github.com/indevshubham/SmartGrid-Lab">Project information</a>.</p><p id="workspace" role="status" aria-live="polite">Locked. No data loaded.</p><button id="signout" hidden>Sign out</button></section>
+<section id="onboardPanel" class="panel" hidden aria-labelledby="onboard-heading">
+<h2 id="onboard-heading">Get started with SmartGrid</h2>
+<p>Your identity and multi-factor sign-in have been verified. Create a workspace for your organisation or use a private invitation from its owner. An account belongs to one workspace.</p>
+<div class="onboard-grid"><form id="createWorkspace"><h3>Create company workspace</h3><label for="companyName">Company name</label><input id="companyName" required maxlength="80" autocomplete="organization"><button type="submit">Create workspace</button></form>
+<form id="joinWorkspace"><h3>Join a company</h3><label for="inviteCode">Invitation code</label><input id="inviteCode" required maxlength="43" type="password" autocomplete="off" spellcheck="false"><button type="submit">Accept invitation</button></form></div>
+<p id="onboardNotice" role="status" aria-live="polite"></p></section>
+<section id="teamPanel" class="panel" hidden aria-labelledby="team-heading"><h2 id="team-heading">Manage your team</h2>
+<p>Invite a verified email address. Analysts can upload; viewers can open analyses. Invitations expire after 24 hours and can be used once.</p>
+<form id="inviteTeam"><label for="inviteEmail">Email</label><input id="inviteEmail" type="email" required maxlength="254" autocomplete="off"><label for="inviteRole">Role</label><select id="inviteRole"><option value="analyst">Analyst</option><option value="viewer">Viewer</option></select><button type="submit">Create invitation</button></form>
+<p id="teamNotice" role="status" aria-live="polite"></p>
+<div id="inviteSecret" hidden><label for="inviteValue">Private one-time code</label><input id="inviteValue" readonly autocomplete="off"><button id="copyInvite" type="button">Copy code</button><p>Share this code privately with the intended recipient. It will not be shown again after leaving this page. No email is sent automatically.</p></div>
+<h3>Active members</h3><div class="scroll"><table><thead><tr><th>Member</th><th>Role</th><th>Actions</th></tr></thead><tbody id="members"></tbody></table></div>
+<h3>Pending invitations</h3><div class="scroll"><table><thead><tr><th>Invited email</th><th>Role</th><th>Expires</th><th>Actions</th></tr></thead><tbody id="invites"></tbody></table></div>
+</section>
+<section id="savedPanel" class="panel" hidden><h2>Saved analyses</h2><p id="historyNotice" role="status" aria-live="polite"></p><label for="saved">Saved run</label><select id="saved"></select> <button id="load">Open</button> <button id="remove">Delete saved run</button><div id="deleteConfirm" hidden><p id="deleteDescription">Delete this selected saved analysis and its source from your workspace?</p><button type="button" id="confirmDelete">Confirm delete</button> <button type="button" id="cancelDelete">Cancel</button></div></section>
 <section id="uploadPanel" class="panel" aria-labelledby="upload-heading" hidden><h2 id="upload-heading">Add meter readings</h2>
-<p>Use a UTF-8 CSV with <code>timestamp,meter,kwh</code> columns. Include at least 42 days per meter, up to 12 meters and 6 MB. Use ISO timestamps, ideally with an explicit timezone; time and charts are shown in UTC. Send hourly energy, not cumulative totals.</p>
-<form id="upload"><label for="csv">Meter CSV</label><input id="csv" type="file" accept=".csv,text/csv" required>
+<p id="csvHelp">Use a UTF-8 CSV with <code>timestamp,meter,kwh</code> columns. Include at least 42 days per meter, up to 12 meters and 6 MB. Use ISO timestamps, ideally with an explicit timezone; time and charts are shown in UTC. Send hourly energy, not cumulative totals.</p>
+<form id="upload"><label id="csvLabel" for="csv">Meter CSV</label><input id="csv" type="file" accept=".csv,text/csv" required>
 <button type="submit" id="submit">Analyze readings</button><button type="button" id="clear" hidden>Clear session</button></form>
 <p id="notice" role="status" aria-live="polite">Nothing uploaded yet. A successful upload and its analysis are saved encrypted in your company workspace.</p>
 </section>

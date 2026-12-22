@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 STATE = Path.home() / "Library/Application Support/SmartGridLab"
 TOKEN = re.compile(r"sg_[A-Za-z0-9_-]{43}")
 UUID = re.compile(r"[a-f0-9]{32}")
-LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9().,_ &-]{0,79}")
+LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9().,_ &’'-]{0,79}")
 MAX_UPLOADS = 50
 MAX_TOTAL = 100_000_000
 MAX_SERVICE_BYTES = 180_000_000

@@ -20,6 +20,7 @@ assets/*
 !assets/grid-hero.jpg
 !release_smoke.py
 !smartgrid/identity.py
+!smartgrid/onboarding.py
 !smartgrid/operations.py
 !smartgrid/offsite.py
 !offsite_smoke.py

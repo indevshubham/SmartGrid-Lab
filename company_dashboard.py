@@ -7,13 +7,14 @@ from urllib.parse import parse_qs, urlsplit
 from http.cookies import SimpleCookie, CookieError
 from collections import OrderedDict
 from time import monotonic
+from datetime import datetime, timedelta
 import ipaddress
 import logging
 import json
 import os
 import re
 from smartgrid.customer import analyze, UploadError, MAX_BYTES
-from smartgrid.storage import STATE, Store, StorageFull, UUID
+from smartgrid.storage import STATE, Store, StorageFull, UUID, LABEL
 from smartgrid.operations import initialize, purge, recent, record
 
 ROOT=Path(__file__).resolve().parent
@@ -43,11 +44,26 @@ class RateLimit:
             self.entries[key]=(available-int(allowed),now)
             return allowed
 
-def handler_for(port, store, public_host=None, identity=None, identity_preview=False):
+def beta_sample():
+    """Deterministic synthetic example; never accepts a customer's meter file."""
+    start=datetime(2026,1,1)
+    rows=['timestamp,meter,kwh']
+    for h in range(42*24):
+        dt=start+timedelta(hours=h)
+        v=10 if dt.weekday()<5 and 8<=dt.hour<18 else 2
+        rows.append(f'{dt.isoformat()}Z,Sample meter,{v+(9 if 961<=h<965 else 0)}')
+    return ('\n'.join(rows)+'\n').encode('ascii')
+
+def handler_for(port, store, public_host=None, identity=None, identity_preview=False,beta_mode=False):
     initialize(store)
     hosts={public_host} if public_host else {f"127.0.0.1:{port}",f"localhost:{port}"}
     origins={("https://" if public_host else "http://")+h for h in hosts}
 
+    saas=getattr(identity,"onboarding",None) if identity and not identity_preview else None
+    if beta_mode and not saas:raise ValueError("Public beta requires named SaaS authentication.")
+    signup_limit=RateLimit(6,60)
+    signup_global=RateLimit(60,60)
+    invalid_signup_limit=RateLimit(6,60)
     sign_in_limit=RateLimit(8,60)
     api_limit=RateLimit(120,60)
     failed_limit=RateLimit(8,60)
@@ -164,6 +180,65 @@ def handler_for(port, store, public_host=None, identity=None, identity_preview=F
                 and self.single("X-SmartGrid-Upload")=="1"
                 and not self.headers.get_all("Transfer-Encoding")
                 and not self.headers.get_all("Content-Encoding"))
+        def saas_json(self):
+            ctype=self.single("Content-Type") or ""
+            length=self.single("Content-Length") or ""
+            if ctype.split(";",1)[0].strip().lower()!="application/json" or not re.fullmatch(r"[0-9]{1,4}",length) or not 0<int(length)<=2048:
+                raise ValueError("Send a small JSON request.")
+            raw=self.rfile.read(int(length))
+            if len(raw)!=int(length):
+                raise ValueError("Incomplete request.")
+            v=json.loads(raw)
+            if not isinstance(v,dict):
+                raise ValueError("Invalid request.")
+            return v
+        def saas_post(self,p):
+            if not self.same_origin_write():
+                self.json_reply(403,{"error":"Use the SmartGrid page directly."});return
+            try:
+                onboarding=p in ("/api/onboarding/create","/api/onboarding/join")
+                if onboarding:
+                    raw=self.cookie("__Host-sgrid_session")
+                    principal=saas.rate_key(raw)
+                    if principal is None:
+                        if not invalid_signup_limit.take(self.client()):
+                            self.json_reply(429,{"error":"Too many invalid requests. Wait a minute."});return
+                        self.json_reply(403,{"error":"Sign in again with verified email and MFA."});return
+                    if not signup_limit.take(principal):
+                        self.json_reply(429,{"error":"Too many attempts for your account. Wait a minute and try again."});return
+                    if not signup_global.take("onboarding"):
+                        self.json_reply(429,{"error":"Signup is busy. Wait a minute and try again."});return
+                body=self.saas_json()
+                if onboarding:
+                    if p.endswith("/create") and set(body)=={"label"}:
+                        if not isinstance(body["label"],str) or not LABEL.fullmatch(body["label"]):
+                            self.json_reply(400,{"error":"Enter a company name (1–80 characters, starting with a letter or number)."});return
+                        fresh=saas.complete(raw,label=body["label"])
+                    elif p.endswith("/join") and set(body)=={"code"}:
+                        fresh=saas.complete(raw,code=body["code"])
+                    else:raise ValueError("Invalid onboarding request.")
+                    self.reply(200,"application/json",b'{"ok":true}',(("Set-Cookie",self.set_cookie("__Host-sgrid_session",fresh,28800)),))
+                    return
+                a=self.account()
+                if not a or not self.action(a,{"owner"}):return
+                if not write_limit.take(a["id"]):
+                    self.json_reply(429,{"error":"Too many team changes. Try shortly."});return
+                if p=="/api/team/invite" and set(body)=={"email","role"}:
+                    self.json_reply(200,saas.invite(a,body["email"],body["role"]));return
+                action=p.removeprefix("/api/team/")
+                if action in {"role","revoke-invite","revoke-member"} and set(body)==({"target","role"} if action=="role" else {"target"}):
+                    saas.change(a,action,body["target"],body.get("role"))
+                    self.json_reply(200,{"ok":True});return
+                raise ValueError("Invalid team request.")
+            except PermissionError:
+                self.json_reply(403,{"error":"Your current identity or role is not authorized."})
+            except (ValueError,TypeError,KeyError):
+                self.json_reply(400,{"error":"Invalid request, unavailable invite, or workspace capacity reached."})
+            except TimeoutError:
+                self.json_reply(408,{"error":"Request timed out."})
+            except Exception:
+                logging.error("SaaS account change failed; no private details logged.")
+                self.json_reply(500,{"error":"Account change could not be completed."})
         def do_GET(self):
             if self.path=="/healthz":
                 self.json_reply(200,{"status":"ok"});return
@@ -175,13 +250,28 @@ def handler_for(port, store, public_host=None, identity=None, identity_preview=F
             if p in ASSETS or (p=="/auth/preview" and identity_preview and identity):
                 name,media=ASSETS["/" if p=="/auth/preview" else p]
                 body=(ROOT/"customer_web"/name).read_bytes()
-                if public_host and name=="index.html":
-                    body=body.replace(b"Local preview.",b"Hosted pilot.")
+                if name=="index.html":
+                    if public_host:body=body.replace(b"Local preview.",b"Hosted pilot.")
                     if identity and (not identity_preview or p=="/auth/preview"):
                         body=body.replace(b'data-identity="demo"',b'data-identity="oidc"')
+                    if saas:body=body.replace(b'data-saas="off"',b'data-saas="on"')
+                    if beta_mode:
+                        body=body.replace(b'data-beta="off"',b'data-beta="on"').replace(b"Hosted pilot.",b"Public sample-only beta.")
+                        body=body.replace(b"Unlock your workspace, upload a CSV, and see its analysis right here. No meter data is loaded by default.",b"Sign in, create a workspace, and analyze a built-in synthetic meter sample. Real CSV uploads are disabled.")
+                        body=body.replace(b"Analysts can upload; viewers can open analyses.",b"Analysts can analyze samples; viewers can open analyses.")
                 self.reply(200,media,body)
             elif p=="/assets/grid-hero.jpg":
                 self.reply(200,"image/jpeg",(ROOT/"assets"/"grid-hero.jpg").read_bytes())
+            elif p=="/api/onboarding" and saas:
+                if self.single("Sec-Fetch-Site")=="cross-site" or not api_limit.take(self.client()):
+                    self.json_reply(403,{"error":"Open SmartGrid directly."});return
+                self.json_reply(200,{"pending":saas.status(self.cookie("__Host-sgrid_session"))})
+            elif p=="/api/team" and saas:
+                a=self.account()
+                if not a or not self.action(a,{"owner"}):return
+                try:self.json_reply(200,saas.team(a))
+                except PermissionError:self.json_reply(403,{"error":"Current owner session required."})
+                except Exception:self.json_reply(500,{"error":"Team information unavailable."})
             elif p=="/api/uploads":
                 a=self.account()
                 if a:self.json_reply(200,{"workspace":a["label"],"role":a["role"],"uploads":store.history(a["id"])})
@@ -212,28 +302,39 @@ def handler_for(port, store, public_host=None, identity=None, identity_preview=F
                 identity.logout(self.cookie("__Host-sgrid_session"))
                 self.reply(200,"application/json",b'{"ok":true}',(("Set-Cookie",self.set_cookie("__Host-sgrid_session","",0)),))
                 return
-            if p!="/api/analyze":
+            if saas and p in {"/api/onboarding/create","/api/onboarding/join","/api/team/invite","/api/team/revoke-invite","/api/team/revoke-member","/api/team/role"}:
+                self.saas_post(p);return
+            if beta_mode and p=="/api/analyze":
+                self.close_connection=True
+                self.json_reply(403,{"error":"Public beta accepts only the built-in synthetic sample. Real CSV uploads are disabled."});return
+            sample_request=beta_mode and p=="/api/analyze-sample"
+            if p!="/api/analyze" and not sample_request:
                 self.json_reply(404,{"error":"Not found."});return
             if not self.same_origin_write():
                 self.json_reply(403,{"error":"Upload only from the SmartGrid page."});return
             account=self.account()
             if not account or not self.action(account,{"owner","analyst"}):return
             ctype=self.single("Content-Type")
-            if not ctype or ctype.split(";",1)[0].strip().lower()!="text/csv":
+            if sample_request:
+                if self.single("Content-Length")!="0":
+                    self.close_connection=True;self.json_reply(400,{"error":"The sample request must have an empty body."});return
+                size=0
+            elif not ctype or ctype.split(";",1)[0].strip().lower()!="text/csv":
                 self.json_reply(415,{"error":"Send a CSV file."});return
-            length=self.single("Content-Length")
-            if not length or not re.fullmatch(r"[0-9]{1,9}",length):
-                self.json_reply(411,{"error":"Upload size is required."});return
-            size=int(length)
-            if not 0<size<=MAX_BYTES:
-                self.json_reply(413,{"error":"Choose a nonempty CSV under 6 MB."});return
+            if not sample_request:
+                length=self.single("Content-Length")
+                if not length or not re.fullmatch(r"[0-9]{1,9}",length):
+                    self.json_reply(411,{"error":"Upload size is required."});return
+                size=int(length)
+                if not 0<size<=MAX_BYTES:
+                    self.json_reply(413,{"error":"Choose a nonempty CSV under 6 MB."});return
             if not NORMAL_SESSIONS.acquire(blocking=False):
                 self.json_reply(429,{"error":"An analysis is already running. Try again shortly."});return
             try:
                 if not upload_limit.take(account["id"]) or not upload_global.take("all"):
                     self.json_reply(429,{"error":"Upload rate limit reached. Wait a minute and try again."});return
-                raw=self.rfile.read(size)
-                if len(raw)!=size:
+                raw=beta_sample() if sample_request else self.rfile.read(size)
+                if not sample_request and len(raw)!=size:
                     self.json_reply(400,{"error":"The upload was interrupted."});return
                 result=analyze(raw)
                 stored=store.save(account["id"],raw,result,actor=account["actor"],session_proof=account.get("session_proof"))
@@ -320,9 +421,16 @@ def main():
     store=Store(a.state_dir,a.retention_days,external_key=key);store.purged()
     initialize(store)
     identity=None
+    beta=os.getenv("SMARTGRID_PUBLIC_BETA","0")
+    if beta not in {"0","1"}:p.error("Invalid public beta setting.")
     if mode in {"oidc","oidc-preview"}:
         from smartgrid.identity import NamedAuth,OIDCConfig
-        identity=NamedAuth(store,OIDCConfig.from_env(public_host))
+        allow_saas=os.getenv("SMARTGRID_SAAS_ONBOARDING","0")
+        if allow_saas not in {"0","1"} or (allow_saas=="1" and mode!="oidc"):
+            p.error("SaaS onboarding requires named OIDC mode and an explicit enablement.")
+        if a.hosted and allow_saas=="1" and beta!="1":p.error("Hosted self-registration must remain sample-only pending launch review.")
+        if beta=="1" and allow_saas!="1":p.error("Public beta requires SaaS onboarding.")
+        identity=NamedAuth(store,OIDCConfig.from_env(public_host),allow_onboarding=allow_saas=="1")
         first=os.getenv("SMARTGRID_FIRST_OWNER_SUBJECT")
         if first:
             identity.bootstrap_owner(first)
@@ -338,10 +446,14 @@ def main():
             Thread(target=scheduled,args=(store,offsite,stop),daemon=True).start()
     def maintenance():
         while not stop.wait(3600):
-            try: store.purged();purge(store)
+            try:
+                store.purged();purge(store)
+                if identity and identity.onboarding:
+                    import time
+                    with store.connect() as c:identity.onboarding.clean(c,int(time.time()))
             except Exception: logging.error("SmartGrid retention maintenance failed.")
     thread=Thread(target=maintenance,daemon=True)
-    with LimitedServer((bind,a.port),handler_for(a.port,store,public_host,identity,identity_preview=mode=="oidc-preview")) as server:
+    with LimitedServer((bind,a.port),handler_for(a.port,store,public_host,identity,identity_preview=mode=="oidc-preview",beta_mode=beta=="1")) as server:
         thread.start()
         if public_host and os.getenv("SMARTGRID_BACKUP_DRILL")=="1":
             from offsite_smoke import run as drill

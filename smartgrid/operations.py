@@ -8,6 +8,7 @@ import time
 EVENTS=frozenset({
     "session.start","session.end","session.denied","account.add","account.revoke",
     "upload.created","upload.opened","upload.deleted","audit.viewed",
+    "workspace.created","invite.created","invite.revoked","invite.accepted","account.role",
 })
 AUDIT_DAYS=90
 
@@ -62,7 +63,7 @@ def _snapshot(source,dest,strip_sessions=False):
                 live.backup(out)
                 if strip_sessions:
                     tables={r[0] for r in out.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-                    for table in ("user_session","oidc_pending"):
+                    for table in ("user_session","oidc_pending","onboarding_session","tenant_invite"):
                         if table in tables:
                             out.execute("DELETE FROM "+table)
                 if out.execute("PRAGMA integrity_check").fetchone()!=("ok",):

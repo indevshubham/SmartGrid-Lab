@@ -62,7 +62,7 @@ class OIDCConfig:
             os.getenv("SMARTGRID_OIDC_MFA_ACR",""),method)
 
 class NamedAuth:
-    def __init__(self,store,config):
+    def __init__(self,store,config,allow_onboarding=False):
         self.store=store
         self.config=config
         with store.connect() as conn:
@@ -84,6 +84,11 @@ class NamedAuth:
                 id INTEGER PRIMARY KEY CHECK(id=1), uid TEXT NOT NULL REFERENCES named_user(id)
               );
             """)
+
+        self.onboarding=None
+        if allow_onboarding:
+            from .onboarding import Onboarding
+            self.onboarding=Onboarding(store,config.issuer)
 
     def bootstrap_owner(self,subject,label="SmartGrid pilot workspace"):
         if not isinstance(subject,str) or not re.fullmatch(r"[A-Za-z0-9._:@|+-]{1,255}",subject) or not LABEL.fullmatch(label):
@@ -141,7 +146,7 @@ class NamedAuth:
                 raise OverflowError("Too many sign-in attempts")
             c.execute("INSERT INTO oidc_pending VALUES(?,?,?,?)",(digest(state),verifier,nonce,now+300))
         challenge=base64.urlsafe_b64encode(digest(verifier)).decode().rstrip("=")
-        values={"response_type":"code","scope":"openid","client_id":self.config.client_id,
+        values={"response_type":"code","scope":"openid email" if self.onboarding else "openid","client_id":self.config.client_id,
                 "redirect_uri":self.config.redirect,"state":state,"nonce":nonce,"code_challenge":challenge,
                 "code_challenge_method":"S256","max_age":str(SESSION_IDLE)}
         if self.config.mfa_acr:
@@ -207,6 +212,8 @@ class NamedAuth:
             user=c.execute("""SELECT u.id,u.tenant FROM named_user u JOIN companies t ON t.id=u.tenant
                 WHERE u.issuer=? AND u.subject=? AND u.active=1 AND t.active=1""",(self.config.issuer,sub)).fetchone()
             if not user:
+                if self.onboarding and self.onboarding.begin(c,raw,sub,claims,now):
+                    return raw
                 return None
             c.execute("DELETE FROM user_session WHERE expires<=? OR last_seen<=?",(now,now-SESSION_IDLE))
             c.execute("""DELETE FROM user_session WHERE sid IN
@@ -229,6 +236,7 @@ class NamedAuth:
         return dict(zip(("id","label","actor","role"),row[:4])) if row else None
 
     def logout(self,raw):
+        if self.onboarding:self.onboarding.logout(raw)
         if not raw or not OPAQUE.fullmatch(raw):
             return
         with self.store.connect() as c:
