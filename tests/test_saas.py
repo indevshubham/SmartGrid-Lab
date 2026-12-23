@@ -6,7 +6,7 @@ from urllib.parse import parse_qs,urlsplit
 from unittest.mock import patch
 import base64,json,secrets,tempfile,time,unittest
 
-from company_dashboard import LimitedServer,handler_for
+from company_dashboard import LimitedServer,handler_for,beta_sample
 from smartgrid.identity import NamedAuth,OIDCConfig,digest
 from smartgrid.operations import initialize,create_backup,restore_new
 from smartgrid.storage import Store
@@ -248,5 +248,43 @@ class SaaSTests(unittest.TestCase):
         self.assertEqual(req('GET','/api/uploads/'+rid,owner)[0],404)
         self.assertEqual(len(self.store.history(a['id'])),0)
         self.assertEqual(req('GET','/api/uploads/'+rid,viewer)[0],404)
+
+    def test_public_trial_custom_csv_security_and_sample(self):
+        owner,a=self.create('trial-owner','a@example.org','Trial A')
+        other,b=self.create('trial-other','b@example.org','Trial B')
+        viewer=self.saas.complete(self.login('trial-view','v@example.org'),code=self.saas.invite(a,'v@example.org','viewer')['code'])
+        analyst=self.saas.complete(self.login('trial-analyst','ana@example.org'),code=self.saas.invite(a,'ana@example.org','analyst')['code'])
+        srv=LimitedServer(('127.0.0.1',0),handler_for(0,self.store,'pilot.example',self.auth,beta_mode=True,beta_uploads=True))
+        th=Thread(target=srv.serve_forever,daemon=True);th.start()
+        self.addCleanup(srv.server_close);self.addCleanup(srv.shutdown)
+        def req(method,path,sid='',body=None,origin='https://pilot.example',consent=True):
+            c=HTTPConnection(*srv.server_address,timeout=15)
+            h={'Host':'pilot.example','Origin':origin,'X-SmartGrid-Upload':'1','Content-Type':'text/csv'}
+            if consent:h['X-SmartGrid-Test-Data']='1'
+            if sid:h['Cookie']='__Host-sgrid_session='+sid
+            try:
+                c.request(method,path,body=body,headers=h);r=c.getresponse();return r.status,r.read()
+            finally:c.close()
+        page=req('GET','/')[1]
+        self.assertIn(b'data-beta-upload="on"',page)
+        self.assertIn(b'Public trial.',page)
+        self.assertNotIn(b'synthetic sample only',page)
+        self.assertNotIn(b'Real CSV uploads are disabled',page)
+        raw=beta_sample().replace(b'Sample meter',b'User test meter')
+        self.assertEqual(req('POST','/api/analyze',owner,raw,consent=False)[0],403)
+        self.assertEqual(req('POST','/api/analyze','',raw)[0],401)
+        self.assertEqual(req('POST','/api/analyze',viewer,raw)[0],403)
+        self.assertEqual(req('POST','/api/analyze',owner,raw,origin='https://other.example')[0],403)
+        self.assertEqual(req('POST','/api/analyze',owner,b'bad csv')[0],422)
+        status,data=req('POST','/api/analyze',analyst,raw)
+        self.assertEqual(status,200,data[:100]);result=json.loads(data)
+        self.assertEqual(result['rows'],1008)
+        rid=result['saved']['id']
+        self.assertEqual(req('GET','/api/uploads/'+rid,other)[0],404)
+        self.assertEqual(req('GET','/api/uploads/'+rid,owner)[0],200)
+        self.assertEqual(req('POST','/api/analyze-sample',owner,b'')[0],200)
+        self.assertEqual(len(self.store.history(a['id'])),2)
+        self.assertEqual(len(self.store.history(b['id'])),0)
+        self.assertNotIn(b'User test meter',self.store.db.read_bytes())
 
 if __name__=="__main__": unittest.main()

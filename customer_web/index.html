@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SmartGrid Lab</title><link rel="stylesheet" href="/styles.css"><script defer src="/app.js"></script></head>
-<body data-identity="demo" data-saas="off" data-beta="off"><section class="grid-cover" aria-labelledby="cover-title"><div class="grid-photo" aria-hidden="true"></div><div class="grid-cover-inner">
+<body data-identity="demo" data-saas="off" data-beta="off" data-beta-upload="off"><section class="grid-cover" aria-labelledby="cover-title"><div class="grid-photo" aria-hidden="true"></div><div class="grid-cover-inner">
 <div class="cover-kicker">SMARTGRID LAB <span aria-hidden="true">/</span> BUILDING ENERGY</div>
 <h1 id="cover-title">Where does the<br class="wide-break"> extra energy go?</h1>
 <p>Compare your building’s electricity use with its normal pattern, hour by hour.</p>
@@ -32,7 +32,7 @@
 <section id="uploadPanel" class="panel" aria-labelledby="upload-heading" hidden><h2 id="upload-heading">Add meter readings</h2>
 <p id="csvHelp">Use a UTF-8 CSV with <code>timestamp,meter,kwh</code> columns. Include at least 42 days per meter, up to 12 meters and 6 MB. Use ISO timestamps, ideally with an explicit timezone; time and charts are shown in UTC. Send hourly energy, not cumulative totals.</p>
 <form id="upload"><label id="csvLabel" for="csv">Meter CSV</label><input id="csv" type="file" accept=".csv,text/csv" required>
-<button type="submit" id="submit">Analyze readings</button><button type="button" id="clear" hidden>Clear session</button></form>
+<div id="testConsent" hidden><label><input type="checkbox" id="testData"> I confirm this CSV uses synthetic or non-confidential test data only. Do not upload private company records before independent security review.</label></div><button type="submit" id="submit">Analyze readings</button> <button type="button" id="sampleSubmit" hidden>Analyze built-in sample</button><button type="button" id="clear" hidden>Clear session</button></form>
 <p id="notice" role="status" aria-live="polite">Nothing uploaded yet. A successful upload and its analysis are saved encrypted in your company workspace.</p>
 </section>
 <section id="report" hidden><div class="cards" aria-label="Analysis summary"><article><small>Meters analyzed</small><strong id="meters-count"></strong></article><article><small>Readings in file</small><strong id="row-count"></strong></article><article><small>Meter-weeks reviewed</small><strong id="review-count"></strong></article></div>

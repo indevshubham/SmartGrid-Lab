@@ -28,7 +28,11 @@ let access="",authEpoch=0,idleTimer;
 const sso=document.body.dataset.identity==="oidc";
 const saas=sso&&document.body.dataset.saas==="on";
 const beta=saas&&document.body.dataset.beta==="on";
-if(beta){$('betaNotice').hidden=false;$('csv').hidden=true;$('csv').disabled=true;$('csv').required=false;$('csvLabel').hidden=true;$('csvHelp').textContent='Run a built-in synthetic example: 42 days of hourly readings with a four-hour injected anomaly. Real CSV upload is disabled.';$('upload-heading').textContent='Try sample readings';$('submit').textContent='Analyze sample readings';}
+const betaUploads=beta&&document.body.dataset.betaUpload==="on";
+const sampleOnly=beta&&!betaUploads;
+if(beta)$('betaNotice').hidden=false;
+if(betaUploads){$('testConsent').hidden=false;$('testData').required=true;$('sampleSubmit').hidden=false;}
+if(sampleOnly){$('csv').hidden=true;$('csv').disabled=true;$('csv').required=false;$('csvLabel').hidden=true;$('csvHelp').textContent='Run a built-in synthetic example: 42 days of hourly readings with a four-hour injected anomaly. Real CSV upload is disabled.';$('upload-heading').textContent='Try sample readings';$('submit').textContent='Analyze sample readings';}
 let role="viewer",deleteId="";
 const IDLE_MS=15*60*1000;
 function keepAwake(){
@@ -63,7 +67,7 @@ function show(d){
 function lock(){
  clearTimeout(idleTimer);authEpoch++;access="";clear();$('key').value="";$('workspace').textContent='Locked. No data loaded.';
  $('login').hidden=sso;$('sso').hidden=!sso;$('savedPanel').hidden=true;$('uploadPanel').hidden=true;$('signout').hidden=true;
- cancelDeletion();$('saved').disabled=false;$('saved').replaceChildren();$('historyNotice').textContent='';$('submit').disabled=false;
+ cancelDeletion();$('saved').disabled=false;$('saved').replaceChildren();$('historyNotice').textContent='';$('submit').disabled=false;$('sampleSubmit').disabled=false;
  $('onboardPanel').hidden=true;$('teamPanel').hidden=true;$('members').replaceChildren();$('invites').replaceChildren();$('inviteSecret').hidden=true;$('inviteValue').value='';$('joinWorkspace').reset();$('createWorkspace').reset();$('inviteTeam').reset();$('onboardNotice').textContent='';$('teamNotice').textContent='';
 }
 function signOut(){
@@ -76,7 +80,7 @@ function opened(d){
  role=d.role||'viewer';history(d);
  $('workspace').textContent='Unlocked: '+d.workspace;$('login').hidden=true;$('sso').hidden=true;
  $('savedPanel').hidden=false;$('uploadPanel').hidden=role==='viewer';$('remove').hidden=role!=='owner';
- $('signout').hidden=false;keepAwake();$('notice').textContent=beta?'Analyze the built-in sample to create a private saved analysis.':'Upload a CSV to create a private saved analysis.';
+ $('signout').hidden=false;keepAwake();$('notice').textContent=sampleOnly?'Analyze the built-in sample to create a private saved analysis.':betaUploads?'Upload a non-confidential test CSV or analyze the built-in sample.':'Upload a CSV to create a private saved analysis.';
  $('onboardPanel').hidden=true;$('teamPanel').hidden=!(saas&&role==='owner');if(saas&&role==='owner')refreshTeam().catch(()=>{$('teamNotice').textContent='Team details could not be loaded.';});
 }
 async function boot(){
@@ -167,17 +171,20 @@ $('confirmDelete').onclick=async()=>{
  }catch(e){if(n===authEpoch)$('historyNotice').textContent=e.message;}
  finally{if(n===authEpoch){cancelDeletion();$('saved').disabled=false;$('load').disabled=!$('saved').options.length;$('remove').disabled=!$('saved').options.length||role!=='owner';}}
 };
-$('upload').addEventListener('submit',async e=>{
- e.preventDefault();let f=$('csv').files[0];if((!beta&&!f)||!access)return;
+async function analyzeReadings(sample){
+ let f=$('csv').files[0];if((!sample&&!f)||!access)return;
+ if(betaUploads&&!sample&&!$('testData').checked)return;
  clear(false);const n=revision,epoch=authEpoch;
- if(!beta&&f.size>6000000){$('notice').textContent='Choose a CSV under 6 MB.';return;}
- $('submit').disabled=true;$('notice').textContent='Analyzing and saving meter readings…';
+ if(!sample&&f.size>6000000){$('notice').textContent='Choose a CSV under 6 MB.';return;}
+ $('submit').disabled=true;$('sampleSubmit').disabled=true;$('notice').textContent='Analyzing and saving meter readings…';
  try{
-   const d=beta?await request('/api/analyze-sample',{method:'POST',headers:{'X-SmartGrid-Upload':'1'},body:''}):await request('/api/analyze',{method:'POST',headers:{'Content-Type':'text/csv','X-SmartGrid-Upload':'1'},body:f});
-   if(n!==revision||epoch!==authEpoch)return;show(d);$('csv').value='';
-   $('notice').textContent=beta?'Synthetic sample analyzed and saved. No real meter file was uploaded.':d.skipped.length?'Analysis saved; '+d.skipped.length+' meter(s) lacked coverage.':'Analysis and original CSV saved to your company workspace.';
+   const d=sample?await request('/api/analyze-sample',{method:'POST',headers:{'X-SmartGrid-Upload':'1'},body:''}):await request('/api/analyze',{method:'POST',headers:{'Content-Type':'text/csv','X-SmartGrid-Upload':'1',...(betaUploads?{'X-SmartGrid-Test-Data':'1'}:{})},body:f});
+   if(n!==revision||epoch!==authEpoch)return;show(d);$('csv').value='';$('testData').checked=false;
+   $('notice').textContent=sample?'Synthetic sample analyzed and saved. No real meter file was uploaded.':d.skipped.length?'Analysis saved; '+d.skipped.length+' meter(s) lacked coverage.':'Analysis and original CSV saved to your company workspace.';
    const h=await request('/api/uploads');if(epoch===authEpoch)history(h);
  }catch(e){if(n===revision&&epoch===authEpoch)$('notice').textContent=e.message;}
- finally{if(n===revision&&epoch===authEpoch)$('submit').disabled=false;}
-});
+ finally{if(n===revision&&epoch===authEpoch){$('submit').disabled=false;$('sampleSubmit').disabled=false;}}
+}
+$('upload').addEventListener('submit',e=>{e.preventDefault();analyzeReadings(sampleOnly);});
+$('sampleSubmit').onclick=()=>analyzeReadings(true);
 

@@ -54,13 +54,14 @@ def beta_sample():
         rows.append(f'{dt.isoformat()}Z,Sample meter,{v+(9 if 961<=h<965 else 0)}')
     return ('\n'.join(rows)+'\n').encode('ascii')
 
-def handler_for(port, store, public_host=None, identity=None, identity_preview=False,beta_mode=False):
+def handler_for(port, store, public_host=None, identity=None, identity_preview=False,beta_mode=False,beta_uploads=False):
     initialize(store)
     hosts={public_host} if public_host else {f"127.0.0.1:{port}",f"localhost:{port}"}
     origins={("https://" if public_host else "http://")+h for h in hosts}
 
     saas=getattr(identity,"onboarding",None) if identity and not identity_preview else None
     if beta_mode and not saas:raise ValueError("Public beta requires named SaaS authentication.")
+    if beta_uploads and not beta_mode:raise ValueError("Test uploads require public beta.")
     signup_limit=RateLimit(6,60)
     signup_global=RateLimit(60,60)
     invalid_signup_limit=RateLimit(6,60)
@@ -258,7 +259,12 @@ def handler_for(port, store, public_host=None, identity=None, identity_preview=F
                     if beta_mode:
                         body=body.replace(b'data-beta="off"',b'data-beta="on"').replace(b"Hosted pilot.",b"Public sample-only beta.")
                         body=body.replace(b"Unlock your workspace, upload a CSV, and see its analysis right here. No meter data is loaded by default.",b"Sign in, create a workspace, and analyze a built-in synthetic meter sample. Real CSV uploads are disabled.")
-                        body=body.replace(b"Analysts can upload; viewers can open analyses.",b"Analysts can analyze samples; viewers can open analyses.")
+                        if beta_uploads:
+                            body=body.replace(b'data-beta-upload="off"',b'data-beta-upload="on"').replace(b"Public sample-only beta.",b"Public trial.")
+                            body=body.replace(b"Sign in, create a workspace, and analyze a built-in synthetic meter sample. Real CSV uploads are disabled.",b"Sign in, upload a CSV, and review its analysis, or try our built-in sample.")
+                            body=body.replace(b"Public beta \xc2\xb7 synthetic sample only.",b"Public trial.").replace(b" Do not enter confidential company names, meter readings, or files.",b"")
+                        else:
+                            body=body.replace(b"Analysts can upload; viewers can open analyses.",b"Analysts can analyze samples; viewers can open analyses.")
                 self.reply(200,media,body)
             elif p=="/assets/grid-hero.jpg":
                 self.reply(200,"image/jpeg",(ROOT/"assets"/"grid-hero.jpg").read_bytes())
@@ -304,7 +310,7 @@ def handler_for(port, store, public_host=None, identity=None, identity_preview=F
                 return
             if saas and p in {"/api/onboarding/create","/api/onboarding/join","/api/team/invite","/api/team/revoke-invite","/api/team/revoke-member","/api/team/role"}:
                 self.saas_post(p);return
-            if beta_mode and p=="/api/analyze":
+            if beta_mode and not beta_uploads and p=="/api/analyze":
                 self.close_connection=True
                 self.json_reply(403,{"error":"Public beta accepts only the built-in synthetic sample. Real CSV uploads are disabled."});return
             sample_request=beta_mode and p=="/api/analyze-sample"
@@ -314,6 +320,9 @@ def handler_for(port, store, public_host=None, identity=None, identity_preview=F
                 self.json_reply(403,{"error":"Upload only from the SmartGrid page."});return
             account=self.account()
             if not account or not self.action(account,{"owner","analyst"}):return
+            if beta_uploads and not sample_request and self.single("X-SmartGrid-Test-Data")!="1":
+                self.close_connection=True
+                self.json_reply(403,{"error":"Confirm that the CSV contains only non-confidential test data."});return
             ctype=self.single("Content-Type")
             if sample_request:
                 if self.single("Content-Length")!="0":
@@ -423,6 +432,8 @@ def main():
     identity=None
     beta=os.getenv("SMARTGRID_PUBLIC_BETA","0")
     if beta not in {"0","1"}:p.error("Invalid public beta setting.")
+    beta_uploads=os.getenv("SMARTGRID_BETA_TEST_UPLOADS","0")
+    if beta_uploads not in {"0","1"} or (beta_uploads=="1" and beta!="1"):p.error("Test uploads require public beta.")
     if mode in {"oidc","oidc-preview"}:
         from smartgrid.identity import NamedAuth,OIDCConfig
         allow_saas=os.getenv("SMARTGRID_SAAS_ONBOARDING","0")
@@ -453,7 +464,7 @@ def main():
                     with store.connect() as c:identity.onboarding.clean(c,int(time.time()))
             except Exception: logging.error("SmartGrid retention maintenance failed.")
     thread=Thread(target=maintenance,daemon=True)
-    with LimitedServer((bind,a.port),handler_for(a.port,store,public_host,identity,identity_preview=mode=="oidc-preview",beta_mode=beta=="1")) as server:
+    with LimitedServer((bind,a.port),handler_for(a.port,store,public_host,identity,identity_preview=mode=="oidc-preview",beta_mode=beta=="1",beta_uploads=beta_uploads=="1")) as server:
         thread.start()
         if public_host and os.getenv("SMARTGRID_BACKUP_DRILL")=="1":
             from offsite_smoke import run as drill
